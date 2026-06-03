@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Дашборд продаж — сделки по сотрудникам</title>
+<script src="//api.bitrix24.com/api/v1/"></script>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --border: #e3e7ef;
+    --text: #1f2a44;
+    --muted: #6b7488;
+    --accent: #2066b0;
+    --accent-soft: #e7f0fa;
+    --heat-1: #d6e6f5;
+    --heat-2: #a8cbe9;
+    --heat-3: #6ba6d6;
+    --heat-4: #3479bb;
+    --heat-5: #1a528f;
+    --won: #2b9b6a;
+    --lose: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 16px; margin-bottom: 16px;
+  }
+  .toolbar label { color: var(--muted); margin-right: 6px; }
+  .toolbar input[type="date"] {
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 6px 10px; font-size: 14px; background: #fff;
+  }
+  .toolbar button {
+    background: var(--accent); color: #fff; border: none;
+    padding: 7px 14px; border-radius: 6px; cursor: pointer;
+    font-size: 14px;
+  }
+  .toolbar button:hover { background: #19548f; }
+  .toolbar .ghost {
+    background: #fff; color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .toolbar .ghost:hover { background: var(--accent-soft); }
+  .preset { display: flex; gap: 4px; }
+  .preset button {
+    background: #fff; color: var(--accent); border: 1px solid var(--border);
+    padding: 6px 10px; font-size: 12px;
+  }
+  .preset button:hover { background: var(--accent-soft); }
+  .meta { margin-left: auto; color: var(--muted); font-size: 12px; }
+
+  .status {
+    padding: 8px 12px; background: var(--accent-soft);
+    color: var(--accent); border-radius: 6px; margin-bottom: 12px;
+    font-size: 13px;
+  }
+  .status.error { background: #fde7e4; color: var(--lose); }
+
+  .table-wrap {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; overflow: auto; max-height: calc(100vh - 180px);
+  }
+  table {
+    width: 100%; border-collapse: collapse; font-size: 13px;
+    min-width: 600px;
+  }
+  thead th {
+    position: sticky; top: 0; z-index: 2;
+    background: #f7f9fc; color: var(--muted);
+    text-transform: uppercase; font-size: 11px; letter-spacing: 0.04em;
+    padding: 10px 12px; text-align: center;
+    border-bottom: 2px solid var(--border);
+    font-weight: 600;
+  }
+  thead th.user-col { text-align: left; min-width: 220px; }
+  thead th.stage-won { color: var(--won); }
+  thead th.stage-lose { color: var(--lose); }
+
+  tbody td {
+    padding: 8px 12px; text-align: center;
+    border-bottom: 1px solid var(--border);
+  }
+  tbody td.user-cell {
+    text-align: left; font-weight: 500;
+    position: sticky; left: 0; background: #fff; z-index: 1;
+    border-right: 1px solid var(--border);
+  }
+  tbody tr:hover td { background: #fafbfd; }
+  tbody tr:hover td.user-cell { background: #f4f7fb; }
+
+  td.count { font-variant-numeric: tabular-nums; cursor: default; }
+  td.count[data-heat="0"] { color: #c0c6d4; }
+  td.count[data-heat="1"] { background: var(--heat-1); }
+  td.count[data-heat="2"] { background: var(--heat-2); }
+  td.count[data-heat="3"] { background: var(--heat-3); color: #fff; }
+  td.count[data-heat="4"] { background: var(--heat-4); color: #fff; }
+  td.count[data-heat="5"] { background: var(--heat-5); color: #fff; }
+  td.count .sum { display: block; font-size: 10px; opacity: 0.75; }
+
+  tfoot td {
+    padding: 10px 12px; background: #f7f9fc;
+    font-weight: 600; border-top: 2px solid var(--border);
+    text-align: center;
+  }
+  tfoot td.user-cell {
+    text-align: left;
+    position: sticky; left: 0; background: #f7f9fc;
+  }
+
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .spinner {
+    display: inline-block; width: 14px; height: 14px;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+    vertical-align: middle; margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div><label>Создано с:</label><input type="date" id="dateFrom"></div>
+  <div><label>по:</label><input type="date" id="dateTo"></div>
+  <div class="preset">
+    <button data-days="7" class="ghost">7 дней</button>
+    <button data-days="30" class="ghost">30 дней</button>
+    <button data-days="90" class="ghost">90 дней</button>
+    <button data-days="0" class="ghost">Все</button>
+  </div>
+  <button id="refresh">Применить</button>
+  <div class="meta" id="meta"></div>
+</div>
+
+<div id="status" class="status" style="display:none"></div>
+
+<div class="table-wrap">
+  <table id="grid">
+    <thead><tr><th class="user-col">Сотрудник</th></tr></thead>
+    <tbody></tbody>
+    <tfoot></tfoot>
+  </table>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- Состояние ----------
+  const state = {
+    stages: [],
+    users: {},          // { id: { name } }
+    deals: [],          // [{ ASSIGNED_BY_ID, STAGE_ID, OPPORTUNITY }]
+    matrix: {},         // { userId: { stageId: { count, sum } } }
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- API helpers ----------
+  function callMethod(method, params) {
+    return new Promise((resolve, reject) => {
+      BX24.callMethod(method, params || {}, (res) => {
+        if (res.error()) reject(res.error());
+        else resolve(res);
+      });
+    });
+  }
+
+  async function callAll(method, params) {
+    const all = [];
+    let start = 0;
+    while (true) {
+      const p = Object.assign({}, params, { start });
+      const res = await callMethod(method, p);
+      const data = res.data();
+      if (Array.isArray(data)) all.push(...data);
+      else if (data) all.push(data);
+      const next = res.answer && res.answer.next;
+      if (next === undefined || next === null) break;
+      start = next;
+    }
+    return all;
+  }
+
+  // ---------- Загрузка справочников ----------
+  async function loadStages() {
+    // Воронка одна (ID = 0) → ENTITY_ID = DEAL_STAGE
+    const items = await callAll('crm.status.list', {
+      order: { SORT: 'ASC' },
+      filter: { ENTITY_ID: 'DEAL_STAGE' }
+    });
+    state.stages = items.map(s => ({
+      id: s.STATUS_ID,
+      name: s.NAME,
+      semantic: s.SEMANTICS // 'S' успех, 'F' провал, null/'P' промежуточная
+    }));
+  }
+
+  async function loadUsers() {
+    const users = await callAll('user.get', {
+      sort: 'LAST_NAME', order: 'ASC'
+    });
+    state.users = {};
+    users.forEach(u => {
+      const name = [u.LAST_NAME, u.NAME].filter(Boolean).join(' ').trim()
+                 || u.EMAIL || `ID ${u.ID}`;
+      state.users[u.ID] = { name };
+    });
+  }
+
+  async function loadDeals(dateFrom, dateTo) {
+    const filter = { CATEGORY_ID: 0 };
+    if (dateFrom) filter['>=DATE_CREATE'] = dateFrom + 'T00:00:00';
+    if (dateTo)   filter['<=DATE_CREATE'] = dateTo + 'T23:59:59';
+
+    const deals = await callAll('crm.deal.list', {
+      select: ['ID', 'ASSIGNED_BY_ID', 'STAGE_ID', 'OPPORTUNITY'],
+      filter: filter,
+      order: { ID: 'DESC' }
+    });
+    state.deals = deals;
+  }
+
+  // ---------- Агрегация ----------
+  function buildMatrix() {
+    const m = {};
+    state.deals.forEach(d => {
+      const uid = d.ASSIGNED_BY_ID;
+      const sid = d.STAGE_ID;
+      if (!m[uid]) m[uid] = {};
+      if (!m[uid][sid]) m[uid][sid] = { count: 0, sum: 0 };
+      m[uid][sid].count += 1;
+      m[uid][sid].sum += parseFloat(d.OPPORTUNITY) || 0;
+    });
+    state.matrix = m;
+  }
+
+  // ---------- Рендеринг ----------
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+      '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+    }[c]));
+  }
+
+  function formatMoney(n) {
+    if (!n) return '';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' млн';
+    if (n >= 1e3) return Math.round(n / 1e3) + ' тыс';
+    return Math.round(n).toString();
+  }
+
+  function heatLevel(count, max) {
+    if (!count) return 0;
+    if (!max) return 1;
+    const ratio = count / max;
+    if (ratio > 0.8) return 5;
+    if (ratio > 0.6) return 4;
+    if (ratio > 0.4) return 3;
+    if (ratio > 0.2) return 2;
+    return 1;
+  }
+
+  function render() {
+    const stages = state.stages;
+    const userIds = Object.keys(state.matrix).sort((a, b) => {
+      const na = (state.users[a] && state.users[a].name) || `ID ${a}`;
+      const nb = (state.users[b] && state.users[b].name) || `ID ${b}`;
+      return na.localeCompare(nb, 'ru');
+    });
+
+    // Максимум для тепловой карты
+    let max = 0;
+    userIds.forEach(uid => {
+      stages.forEach(s => {
+        const c = (state.matrix[uid][s.id] || {}).count || 0;
+        if (c > max) max = c;
+      });
+    });
+
+    // Заголовок
+    const thead = document.querySelector('#grid thead');
+    thead.innerHTML = '<tr>' +
+      '<th class="user-col">Сотрудник</th>' +
+      stages.map(s => {
+        let cls = '';
+        if (s.semantic === 'S') cls = ' stage-won';
+        if (s.semantic === 'F') cls = ' stage-lose';
+        return `<th class="${cls}" title="${escapeHtml(s.id)}">${escapeHtml(s.name)}</th>`;
+      }).join('') +
+      '<th>Итого</th>' +
+      '</tr>';
+
+    // Тело
+    const tbody = document.querySelector('#grid tbody');
+    if (!userIds.length) {
+      tbody.innerHTML = `<tr><td colspan="${stages.length + 2}" class="empty">Нет сделок за выбранный период</td></tr>`;
+    } else {
+      tbody.innerHTML = userIds.map(uid => {
+        const name = (state.users[uid] && state.users[uid].name) || `Удалённый пользователь (ID ${uid})`;
+        let total = 0, totalSum = 0;
+        const cells = stages.map(s => {
+          const cell = state.matrix[uid][s.id] || { count: 0, sum: 0 };
+          total += cell.count;
+          totalSum += cell.sum;
+          const lvl = heatLevel(cell.count, max);
+          const title = cell.count
+            ? `${cell.count} сделок на сумму ${cell.sum.toLocaleString('ru-RU')} ₽`
+            : 'нет сделок';
+          return `<td class="count" data-heat="${lvl}" title="${escapeHtml(title)}">${
+            cell.count
+              ? cell.count + (cell.sum ? `<span class="sum">${formatMoney(cell.sum)}</span>` : '')
+              : '·'
+          }</td>`;
+        }).join('');
+        return `<tr>
+          <td class="user-cell">${escapeHtml(name)}</td>
+          ${cells}
+          <td class="count" title="Всего: ${totalSum.toLocaleString('ru-RU')} ₽"><strong>${total}</strong>${
+            totalSum ? `<span class="sum">${formatMoney(totalSum)}</span>` : ''
+          }</td>
+        </tr>`;
+      }).join('');
+    }
+
+    // Подвал — итоги по стадиям
+    const tfoot = document.querySelector('#grid tfoot');
+    const stageTotals = stages.map(s => {
+      let count = 0, sum = 0;
+      userIds.forEach(uid => {
+        const cell = state.matrix[uid][s.id];
+        if (cell) { count += cell.count; sum += cell.sum; }
+      });
+      return { count, sum };
+    });
+    const grandTotal = stageTotals.reduce((a, t) => a + t.count, 0);
+    const grandSum = stageTotals.reduce((a, t) => a + t.sum, 0);
+
+    tfoot.innerHTML = '<tr>' +
+      '<td class="user-cell">Итого по стадии</td>' +
+      stageTotals.map(t => `<td>${t.count || '·'}${t.sum ? `<span class="sum">${formatMoney(t.sum)}</span>` : ''}</td>`).join('') +
+      `<td>${grandTotal}${grandSum ? `<span class="sum">${formatMoney(grandSum)}</span>` : ''}</td>` +
+      '</tr>';
+
+    $('meta').textContent = `Сделок: ${state.deals.length} · Обновлено: ${new Date().toLocaleTimeString('ru-RU')}`;
+    if (typeof BX24 !== 'undefined' && BX24.resizeWindow) {
+      BX24.resizeWindow(document.body.scrollWidth, document.body.scrollHeight + 50);
+    }
+  }
+
+  // ---------- UI ----------
+  function setStatus(text, isError) {
+    const el = $('status');
+    if (!text) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.className = 'status' + (isError ? ' error' : '');
+    el.innerHTML = isError ? text : `<span class="spinner"></span>${text}`;
+  }
+
+  function ymd(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function setPreset(days) {
+    if (days === 0) {
+      $('dateFrom').value = '';
+      $('dateTo').value = '';
+    } else {
+      const to = new Date();
+      const from = new Date();
+      from.setDate(from.getDate() - days + 1);
+      $('dateFrom').value = ymd(from);
+      $('dateTo').value = ymd(to);
+    }
+  }
+
+  async function refresh() {
+    try {
+      setStatus('Загрузка сделок...');
+      const dateFrom = $('dateFrom').value;
+      const dateTo   = $('dateTo').value;
+      // Стадии и пользователи можно загружать параллельно со сделками
+      await Promise.all([
+        state.stages.length ? Promise.resolve() : loadStages(),
+        Object.keys(state.users).length ? Promise.resolve() : loadUsers(),
+        loadDeals(dateFrom, dateTo)
+      ]);
+      buildMatrix();
+      render();
+      setStatus('');
+    } catch (e) {
+      console.error(e);
+      setStatus('Ошибка: ' + (typeof e === 'string' ? e : JSON.stringify(e)), true);
+    }
+  }
+
+  async function init() {
+    setPreset(30); // по умолчанию — последние 30 дней
+    document.querySelectorAll('.preset button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setPreset(parseInt(btn.dataset.days, 10));
+        refresh();
+      });
+    });
+    $('refresh').addEventListener('click', refresh);
+    await refresh();
+  }
+
+  BX24.init(init);
+})();
+</script>
+
+</body>
+</html>
